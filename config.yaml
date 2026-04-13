@@ -1,0 +1,37 @@
+# Naive RAG Configuration
+
+# ── LLM (OpenAI-compatible endpoint) ──────────────────────────────────────────
+llm:
+  api_base: "https://api.openai.com/v1"   # replace with your endpoint
+  api_key: ""                              # or set env var OPENAI_API_KEY
+  model: "gpt-4o-mini"
+  temperature: 0.0
+  max_tokens: 1024
+
+# ── Embedding Model ────────────────────────────────────────────────────────────
+embedding:
+  model_name: "sentence-transformers/all-MiniLM-L6-v2"
+  device: "cpu"                            # "cuda" if GPU available
+
+# ── Chunking ───────────────────────────────────────────────────────────────────
+chunking:
+  chunk_size: 512      # tokens per chunk
+  chunk_overlap: 64
+
+# ── Retrieval ──────────────────────────────────────────────────────────────────
+retrieval:
+  top_k: 5
+  index_dir: "./index"
+
+# ── Generation Prompt Template ─────────────────────────────────────────────────
+prompt_template: |
+  You are an expert assistant in Electronic Design Automation (EDA).
+  Answer the question based ONLY on the following context.
+  If the context does not contain enough information, say "I don't know."
+
+  Context:
+  {context}
+
+  Question: {question}
+
+  Answer:

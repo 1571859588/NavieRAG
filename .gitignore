@@ -1,0 +1,6 @@
+index/
+*.json
+!results*.json
+__pycache__/
+*.py[cod]
+.env
