@@ -1,6 +1,8 @@
 index/
+eda_eval/index/
 *.json
 !results*.json
+!eda_eval/results*.json
 __pycache__/
 *.py[cod]
 .env
