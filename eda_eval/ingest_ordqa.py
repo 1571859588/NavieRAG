@@ -1,9 +1,9 @@
 """
 ingest_ordqa.py  –  将 ORD-QA 文档库写入 FAISS 向量索引（NavieRAG）。
 
-ORD-QA 使用的文档库是 openroad_documentation.json，其中每个条目是一个
-已预切好的 OpenROAD 文档 chunk（带有唯一的 chunk id），这里直接读入并做二次
-字符级切片（如内容过长），然后用 sentence-transformers 编码后存入 FAISS。
+ORD-QA 使用的文档库是 openroad_documentation.json，格式为
+[{source, amount, knowledge: [{id, content, summary}]}]，共 32 个 source、290 个
+预切好的 chunk，每个 chunk 直接作为检索单元写入 FAISS（不再二次切割）。
 
 使用方法（在 baselines/naive_rag 根目录）：
     uv run python eda_eval/ingest_ordqa.py \\
@@ -60,45 +60,37 @@ def load_config(config_path: str) -> dict:
 def load_documentation(doc_json: str) -> list[dict]:
     """载入 openroad_documentation.json，返回统一格式的 chunk 列表。
 
-    每个 chunk 格式：{"id": str, "content": str}
+    文件格式：[{source, amount, knowledge: [{id, content, summary}]}]
+    展平后每个 chunk 格式：{"id": str, "content": str}
     """
     with open(doc_json, encoding="utf-8") as f:
         raw = json.load(f)
 
+    if isinstance(raw, list) and raw and "knowledge" in raw[0]:
+        # ORD-QA 标准嵌套格式：source → knowledge[]
+        chunks = []
+        for source_obj in raw:
+            for k in source_obj.get("knowledge", []):
+                chunk_id = k.get("id", "")
+                content = k.get("content", "")
+                # content 首行可能包含 id:xxx 前缀，保留原样
+                chunks.append({"id": chunk_id, "content": content})
+        return chunks
     if isinstance(raw, list):
-        # 标准列表格式
+        # 扁平列表格式（兼容）
         chunks = []
         for item in raw:
             content = item.get("content") or item.get("text") or item.get("body", "")
             chunks.append({"id": str(item.get("id", "")), "content": content})
         return chunks
     if isinstance(raw, dict):
-        # key→value 字典格式（key 即 chunk id，value 即文本）
         return [{"id": k, "content": v} for k, v in raw.items()]
     msg = f"Unrecognized format in {doc_json}"
     raise ValueError(msg)
 
 
-# ── 字符级切片（如内容超过配置的 chunk_size） ─────────────────────────────────
-
-def maybe_split_chunk(chunk: dict, chunk_size: int, overlap: int) -> list[dict]:
-    """若 chunk 内容超过 chunk_size（字符数），进行二次切片；否则直接返回。"""
-    text = chunk["content"]
-    if len(text) <= chunk_size:
-        return [chunk]
-
-    sub_chunks = []
-    start = 0
-    sub_idx = 0
-    while start < len(text):
-        end = min(start + chunk_size, len(text))
-        sub_chunks.append({
-            "id": f"{chunk['id']}__sub{sub_idx}",
-            "content": text[start:end],
-        })
-        sub_idx += 1
-        start += chunk_size - overlap
-    return sub_chunks
+# 注意：ORD-QA 的 chunk 已按标准粒度预切好，不再进行二次切割。
+# 每个 chunk 的 content 就是检索单元，直接用于 Embedding 和 FAISS 索引。
 
 
 # ── 主入口 ────────────────────────────────────────────────────────────────────
@@ -125,19 +117,11 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    chunk_size = cfg["chunking"]["chunk_size"]
-    chunk_overlap = cfg["chunking"]["chunk_overlap"]
 
-    # 1. 加载文档
+    # 1. 加载文档（已预切好，直接使用原始 chunk 粒度）
     print(f"[ingest] 读取文档：{args.doc_json}")
-    raw_chunks = load_documentation(args.doc_json)
-    print(f"[ingest] 原始 chunk 数：{len(raw_chunks)}")
-
-    # 2. 二次切片（如有超长 chunk）
-    all_chunks = []
-    for c in raw_chunks:
-        all_chunks.extend(maybe_split_chunk(c, chunk_size, chunk_overlap))
-    print(f"[ingest] 切片后 chunk 总数：{len(all_chunks)}")
+    all_chunks = load_documentation(args.doc_json)
+    print(f"[ingest] 共 {len(all_chunks)} 个预切 chunk（不再二次切割）")
 
     # 3. 构造用于 FAISSRetriever 的 metadata dict（保留 chunk id 供命中率计算）
     meta_list = [
